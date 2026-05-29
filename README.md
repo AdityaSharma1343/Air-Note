@@ -1,6 +1,6 @@
 # Airnote - Offline Noticeboard
 
-Airnote is a modern, interactive offline noticeboard application that allows users to share PDFs, photos, and videos within a local network. It works without internet connection using a laptop's hotspot.
+Airnote is a modern, interactive offline noticeboard application that allows users to share PDFs, photos, and videos within a local network. It works without internet connection using the laptop's hotspot.
 
 ## Features
 
@@ -20,17 +20,20 @@ Airnote is a modern, interactive offline noticeboard application that allows use
 ## Installation
 
 1. Clone the repository:
+
 ```bash
 git clone <repository-url>
 cd airnote
 ```
 
 2. Install server dependencies:
+
 ```bash
 npm install
 ```
 
 3. Install client dependencies:
+
 ```bash
 cd client
 npm install
@@ -40,11 +43,13 @@ cd ..
 ## Running the Application
 
 1. Start the server:
+
 ```bash
 npm run dev
 ```
 
 2. In a new terminal, start the client:
+
 ```bash
 npm run client
 ```
@@ -88,4 +93,4 @@ npm run client
 
 ## Contributing
 
-Feel free to submit issues and enhancement requests. 
+Feel free to submit issues and enhancement requests.
