@@ -1,11 +1,11 @@
 {
-	"folders": [
-		{
-			"path": "../../../OneDrive/Documents/GitHub/Airnote-offlineNoticeboard"
-		},
-		{
-			"path": ".."
-		}
-	],
-	"settings": {}
+  "folders": [
+    {
+      "path": "../../../OneDrive/Documents/GitHub/Airnote-offlineNoticeboard",
+    },
+    {
+      "path": "..",
+    },
+  ],
+  "settings": {},
 }
