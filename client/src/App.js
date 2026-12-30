@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { styled, keyframes } from "@mui/material/styles";
 import {
   Box,
@@ -25,6 +25,9 @@ import {
   Badge,
   Chip,
   Skeleton,
+  Snackbar,
+  Alert,
+  Tooltip,
   useTheme,
   useMediaQuery,
 } from "@mui/material";
@@ -35,14 +38,19 @@ import {
   Person as PersonIcon,
   Warning as WarningIcon,
   Notifications as NotificationsIcon,
+  VolumeUp as VolumeUpIcon,
+  VolumeOff as VolumeOffIcon,
+  CheckCircleOutline as CheckCircleOutlineIcon,
+  Close as CloseIcon,
 } from "@mui/icons-material";
 import io from "socket.io-client";
 
-// Config from env (dev) with same-origin fallback (production/LAN)
 const SOCKET_SERVER_URL =
-  process.env.REACT_APP_SOCKET_URL || window.location.origin;
+  process.env.REACT_APP_SOCKET_URL ||
+  (window.location.port === "3000"
+    ? `${window.location.protocol}//${window.location.hostname}:3001`
+    : window.location.origin);
 
-// 🎨 Animations
 const fadeIn = keyframes`
   from { opacity: 0; transform: translateY(20px); }
   to { opacity: 1; transform: translateY(0); }
@@ -57,8 +65,28 @@ const alertGlow = keyframes`
   50% { background-position: 100% 50%; }
   100% { background-position: 0% 50%; }
 `;
+const edgePulse = keyframes`
+  0%, 100% { box-shadow: inset 0 0 90px rgba(239, 68, 68, 0.22), inset 0 0 220px rgba(239, 68, 68, 0.10); }
+  50% { box-shadow: inset 0 0 150px rgba(239, 68, 68, 0.45), inset 0 0 320px rgba(249, 115, 22, 0.22); }
+`;
+const alertShake = keyframes`
+  0% { transform: translateX(0) scale(0.96); opacity: 0; }
+  20% { transform: translateX(-8px) scale(1); opacity: 1; }
+  40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(3px); }
+  100% { transform: translateX(0); }
+`;
+const sirenRing = keyframes`
+  0% { transform: scale(0.6); opacity: 0.9; }
+  100% { transform: scale(1.9); opacity: 0; }
+`;
+const alertDotPulse = keyframes`
+  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6); }
+  70% { box-shadow: 0 0 0 9px rgba(239, 68, 68, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+`;
 
-// 🧊 Glassmorphism Notice Card
 const NoticeCard = styled(Paper)(({ theme }) => ({
   padding: theme.spacing(2.5),
   marginBottom: theme.spacing(2),
@@ -73,8 +101,9 @@ const NoticeCard = styled(Paper)(({ theme }) => ({
   },
 }));
 
-// 💬 Modern Chat Bubble
-const ChatBubble = styled(Box)(({ theme, isSelf }) => ({
+const ChatBubble = styled(Box, {
+  shouldForwardProp: (prop) => prop !== "isSelf",
+})(({ theme, isSelf }) => ({
   padding: theme.spacing(1.25, 2),
   borderRadius: isSelf ? "20px 20px 4px 20px" : "20px 20px 20px 4px",
   maxWidth: "80%",
@@ -89,7 +118,6 @@ const ChatBubble = styled(Box)(({ theme, isSelf }) => ({
   border: isSelf ? "none" : "1px solid rgba(255, 255, 255, 0.08)",
 }));
 
-// 🚨 Cinematic Ragging Alert Button
 const RaggingAlertButton = styled(Button)(() => ({
   background: "linear-gradient(90deg, #ef4444, #f97316, #ef4444)",
   backgroundSize: "200% 200%",
@@ -107,15 +135,107 @@ const RaggingAlertButton = styled(Button)(() => ({
   },
 }));
 
-// 🟢 Live Connection Dot
-const StatusDot = styled("span")(({ isOnline }) => ({
+const StatusDot = styled("span", {
+  shouldForwardProp: (prop) => prop !== "isOnline",
+})(({ isOnline }) => ({
   width: 8,
   height: 8,
   borderRadius: "50%",
   display: "inline-block",
+  flexShrink: 0,
   background: isOnline ? "#10b981" : "#ef4444",
   boxShadow: isOnline ? "0 0 10px #10b981" : "0 0 10px #ef4444",
   animation: isOnline ? `${livePulse} 2s infinite` : "none",
+}));
+
+const AlertOverlay = styled(Box)(() => ({
+  position: "fixed",
+  inset: 0,
+  zIndex: 2000,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  padding: 16,
+  overflow: "auto",
+  background: "rgba(9, 9, 11, 0.78)",
+  backdropFilter: "blur(18px) saturate(1.1)",
+  WebkitBackdropFilter: "blur(18px) saturate(1.1)",
+}));
+
+const EdgeGlow = styled(Box, {
+  shouldForwardProp: (prop) => prop !== "disableMotion",
+})(({ disableMotion }) => ({
+  position: "absolute",
+  inset: 0,
+  pointerEvents: "none",
+  animation: disableMotion ? "none" : `${edgePulse} 1.6s ease-in-out infinite`,
+  boxShadow: "inset 0 0 120px rgba(239, 68, 68, 0.3)",
+}));
+
+const AlertCard = styled(Paper, {
+  shouldForwardProp: (prop) => prop !== "disableMotion",
+})(({ theme, disableMotion }) => ({
+  position: "relative",
+  width: "min(560px, 100%)",
+  margin: "auto",
+  padding: theme.spacing(4),
+  borderRadius: "24px",
+  textAlign: "center",
+  background:
+    "linear-gradient(165deg, rgba(46, 12, 16, 0.92) 0%, rgba(24, 24, 27, 0.96) 60%)",
+  border: "1px solid rgba(239, 68, 68, 0.45)",
+  boxShadow:
+    "0 0 90px rgba(239, 68, 68, 0.28), 0 30px 90px rgba(0, 0, 0, 0.65)",
+  animation: disableMotion
+    ? "none"
+    : `${alertShake} 0.55s cubic-bezier(0.36, 0.07, 0.19, 0.97)`,
+  [theme.breakpoints.down("sm")]: { padding: theme.spacing(2.5) },
+}));
+
+const SirenHaloRing = styled("span", {
+  shouldForwardProp: (prop) => prop !== "ringDelay" && prop !== "disableMotion",
+})(({ ringDelay, disableMotion }) => ({
+  position: "absolute",
+  inset: 0,
+  borderRadius: "50%",
+  border: "2px solid rgba(239, 68, 68, 0.6)",
+  animation: disableMotion ? "none" : `${sirenRing} 1.8s ease-out infinite`,
+  animationDelay: ringDelay,
+}));
+
+const TimerChip = styled(Box)(({ theme }) => ({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: theme.spacing(1),
+  padding: theme.spacing(0.75, 2),
+  borderRadius: "999px",
+  border: "1px solid rgba(239, 68, 68, 0.4)",
+  background: "rgba(239, 68, 68, 0.08)",
+  margin: theme.spacing(2, 0),
+}));
+
+const TimerDot = styled("span", {
+  shouldForwardProp: (prop) => prop !== "disableMotion",
+})(({ disableMotion }) => ({
+  width: 8,
+  height: 8,
+  borderRadius: "50%",
+  background: "#ef4444",
+  animation: disableMotion ? "none" : `${alertDotPulse} 1.2s infinite`,
+}));
+
+const AcknowledgeButton = styled(Button)(() => ({
+  background: "linear-gradient(90deg, #ef4444, #f97316)",
+  color: "#fff",
+  fontWeight: 700,
+  fontSize: "1.05rem",
+  padding: "14px 24px",
+  boxShadow: "0 6px 25px rgba(239, 68, 68, 0.45)",
+  "&:hover": {
+    background: "linear-gradient(90deg, #dc2626, #ea580c)",
+    boxShadow: "0 8px 30px rgba(239, 68, 68, 0.6)",
+    transform: "scale(1.01)",
+  },
 }));
 
 const drawerWidth = 280;
@@ -123,6 +243,9 @@ const drawerWidth = 280;
 const App = () => {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
+  const prefersReducedMotion = useMediaQuery(
+    "(prefers-reduced-motion: reduce)",
+  );
   const [drawerOpen, setDrawerOpen] = useState(!isMobile);
   const [socket, setSocket] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -142,12 +265,21 @@ const App = () => {
   const [showAlertDialog, setShowAlertDialog] = useState(false);
   const [currentAlert, setCurrentAlert] = useState(null);
   const [unreadMessages, setUnreadMessages] = useState({});
+  const [soundEnabled, setSoundEnabled] = useState(
+    () => localStorage.getItem("airnote:sound") !== "false",
+  );
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [alertStartedAt, setAlertStartedAt] = useState(null);
+  const [confirmAlertOpen, setConfirmAlertOpen] = useState(false);
+  const [broadcastToastOpen, setBroadcastToastOpen] = useState(false);
 
-  // Refs to prevent stale closures in Socket.IO listeners
   const userDataRef = useRef(userData);
   const selectedUserRef = useRef(selectedUser);
+  const soundEnabledRef = useRef(soundEnabled);
   const noticesEndRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const audioContextRef = useRef(null);
+  const sirenNodesRef = useRef(null);
 
   useEffect(() => {
     userDataRef.current = userData;
@@ -155,8 +287,110 @@ const App = () => {
   useEffect(() => {
     selectedUserRef.current = selectedUser;
   }, [selectedUser]);
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
 
-  // Auto-scroll: notices
+  const ensureAudioContext = useCallback(() => {
+    if (!audioContextRef.current) {
+      const AudioContextClass =
+        window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return null;
+      audioContextRef.current = new AudioContextClass();
+    }
+    if (audioContextRef.current.state === "suspended") {
+      audioContextRef.current.resume();
+    }
+    return audioContextRef.current;
+  }, []);
+
+  const startSiren = useCallback(() => {
+    const audioContext = ensureAudioContext();
+    if (!audioContext || sirenNodesRef.current) return;
+    const carrierOscillator = audioContext.createOscillator();
+    carrierOscillator.type = "sawtooth";
+    carrierOscillator.frequency.value = 700;
+    const sweepOscillator = audioContext.createOscillator();
+    sweepOscillator.type = "sine";
+    sweepOscillator.frequency.value = 1.6;
+    const sweepDepth = audioContext.createGain();
+    sweepDepth.gain.value = 320;
+    sweepOscillator.connect(sweepDepth);
+    sweepDepth.connect(carrierOscillator.frequency);
+    const lowpassFilter = audioContext.createBiquadFilter();
+    lowpassFilter.type = "lowpass";
+    lowpassFilter.frequency.value = 1800;
+    const masterGain = audioContext.createGain();
+    masterGain.gain.setValueAtTime(0, audioContext.currentTime);
+    masterGain.gain.linearRampToValueAtTime(
+      0.07,
+      audioContext.currentTime + 0.4,
+    );
+    carrierOscillator.connect(lowpassFilter);
+    lowpassFilter.connect(masterGain);
+    masterGain.connect(audioContext.destination);
+    carrierOscillator.start();
+    sweepOscillator.start();
+    sirenNodesRef.current = { carrierOscillator, sweepOscillator, masterGain };
+  }, [ensureAudioContext]);
+
+  const stopSiren = useCallback(() => {
+    const sirenNodes = sirenNodesRef.current;
+    const audioContext = audioContextRef.current;
+    sirenNodesRef.current = null;
+    if (!sirenNodes || !audioContext) return;
+    const stopAt = audioContext.currentTime + 0.25;
+    sirenNodes.masterGain.gain.cancelScheduledValues(audioContext.currentTime);
+    sirenNodes.masterGain.gain.setValueAtTime(
+      sirenNodes.masterGain.gain.value,
+      audioContext.currentTime,
+    );
+    sirenNodes.masterGain.gain.linearRampToValueAtTime(0, stopAt);
+    sirenNodes.carrierOscillator.stop(stopAt + 0.05);
+    sirenNodes.sweepOscillator.stop(stopAt + 0.05);
+  }, []);
+
+  const playNotificationBlip = useCallback(() => {
+    if (!soundEnabledRef.current) return;
+    const audioContext = ensureAudioContext();
+    if (!audioContext || audioContext.state !== "running") return;
+    const blipOscillator = audioContext.createOscillator();
+    const blipGain = audioContext.createGain();
+    blipOscillator.type = "sine";
+    blipOscillator.frequency.setValueAtTime(880, audioContext.currentTime);
+    blipOscillator.frequency.exponentialRampToValueAtTime(
+      1318,
+      audioContext.currentTime + 0.09,
+    );
+    blipGain.gain.setValueAtTime(0.0001, audioContext.currentTime);
+    blipGain.gain.exponentialRampToValueAtTime(
+      0.06,
+      audioContext.currentTime + 0.02,
+    );
+    blipGain.gain.exponentialRampToValueAtTime(
+      0.0001,
+      audioContext.currentTime + 0.22,
+    );
+    blipOscillator.connect(blipGain);
+    blipGain.connect(audioContext.destination);
+    blipOscillator.start();
+    blipOscillator.stop(audioContext.currentTime + 0.25);
+  }, [ensureAudioContext]);
+
+  useEffect(() => {
+    const resumeAudioOnGesture = () => {
+      if (
+        audioContextRef.current &&
+        audioContextRef.current.state === "suspended"
+      ) {
+        audioContextRef.current.resume();
+      }
+    };
+    window.addEventListener("pointerdown", resumeAudioOnGesture);
+    return () =>
+      window.removeEventListener("pointerdown", resumeAudioOnGesture);
+  }, []);
+
   useEffect(() => {
     noticesEndRef.current?.scrollIntoView({
       behavior: "smooth",
@@ -164,7 +398,6 @@ const App = () => {
     });
   }, [notices]);
 
-  // Auto-scroll: chat
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({
       behavior: "smooth",
@@ -172,7 +405,6 @@ const App = () => {
     });
   }, [chatMessages, selectedUser]);
 
-  // Socket Initialization (runs ONLY ONCE)
   useEffect(() => {
     const welcomeTimer = setTimeout(() => setShowWelcome(false), 3000);
 
@@ -185,9 +417,9 @@ const App = () => {
     });
 
     socketInstance.on("connect", () => setIsConnected(true));
-    socketInstance.on("connect_error", (error) => {
+    socketInstance.on("connect_error", (connectionError) => {
       setIsConnected(false);
-      console.error("Connection error:", error.message);
+      console.error("Connection error:", connectionError.message);
     });
     socketInstance.on("disconnect", (reason) => {
       setIsConnected(false);
@@ -195,9 +427,11 @@ const App = () => {
     });
 
     socketInstance.on("userList", (userList) => setUsers(userList));
-    socketInstance.on("new_notice", (notice) =>
-      setNotices((prev) => [...prev, notice]),
-    );
+    socketInstance.on("new_notice", (notice) => {
+      setNotices((prev) => [...prev, notice]);
+      if (notice.from && notice.from.id !== userDataRef.current.id)
+        playNotificationBlip();
+    });
     socketInstance.on("syncNotices", (serverNotices) =>
       setNotices(serverNotices),
     );
@@ -217,11 +451,20 @@ const App = () => {
           [chatKey]: (prev[chatKey] || 0) + 1,
         }));
       }
+      if (message.from.id !== userDataRef.current.id) playNotificationBlip();
     });
 
-    socketInstance.on("new_ragging_alert", (alert) => {
-      setRaggingAlerts((prev) => [...prev, alert]);
-      setCurrentAlert(alert);
+    socketInstance.on("new_ragging_alert", (alertPayload) => {
+      if (
+        alertPayload.from &&
+        alertPayload.from.id === userDataRef.current.id
+      ) {
+        setBroadcastToastOpen(true);
+        return;
+      }
+      setRaggingAlerts((prev) => [...prev, alertPayload]);
+      setCurrentAlert(alertPayload);
+      setAlertStartedAt(Date.now());
       setShowAlertDialog(true);
     });
 
@@ -231,19 +474,101 @@ const App = () => {
       clearTimeout(welcomeTimer);
       socketInstance.disconnect();
     };
-  }, []);
+  }, [playNotificationBlip]);
 
-  // Authenticate once socket is ready
   useEffect(() => {
     if (socket && socket.connected && userData.name && userData.id) {
       socket.emit("authenticate", userData);
     }
   }, [socket, userData]);
 
+  useEffect(() => {
+    if (showAlertDialog && soundEnabled) {
+      startSiren();
+    } else {
+      stopSiren();
+    }
+    return () => stopSiren();
+  }, [showAlertDialog, soundEnabled, startSiren, stopSiren]);
+
+  useEffect(() => {
+    if (!showAlertDialog) return undefined;
+    setElapsedSeconds(0);
+    const timerIntervalId = setInterval(
+      () => setElapsedSeconds((prev) => prev + 1),
+      1000,
+    );
+    return () => clearInterval(timerIntervalId);
+  }, [showAlertDialog, alertStartedAt]);
+
+  useEffect(() => {
+    if (!showAlertDialog || typeof navigator.vibrate !== "function")
+      return undefined;
+    navigator.vibrate([180, 90, 180, 90, 420]);
+    const vibrationIntervalId = setInterval(
+      () => navigator.vibrate([180, 90, 420]),
+      3000,
+    );
+    return () => {
+      clearInterval(vibrationIntervalId);
+      navigator.vibrate(0);
+    };
+  }, [showAlertDialog, alertStartedAt]);
+
+  useEffect(
+    () => () => {
+      stopSiren();
+      if (audioContextRef.current) {
+        audioContextRef.current.close();
+        audioContextRef.current = null;
+      }
+    },
+    [stopSiren],
+  );
+
+  const handleAcknowledgeAlert = useCallback(() => {
+    const remainingAlerts = raggingAlerts.filter(
+      (queuedAlert) => queuedAlert !== currentAlert,
+    );
+    setRaggingAlerts(remainingAlerts);
+    if (remainingAlerts.length > 0) {
+      setCurrentAlert(remainingAlerts[remainingAlerts.length - 1]);
+      setAlertStartedAt(Date.now());
+    } else {
+      setShowAlertDialog(false);
+      setCurrentAlert(null);
+    }
+  }, [raggingAlerts, currentAlert]);
+
+  const handleDismissAllAlerts = useCallback(() => {
+    setRaggingAlerts([]);
+    setCurrentAlert(null);
+    setShowAlertDialog(false);
+  }, []);
+
+  useEffect(() => {
+    if (!showAlertDialog) return undefined;
+    const handleEscapeKey = (keyEvent) => {
+      if (keyEvent.key === "Escape") handleAcknowledgeAlert();
+    };
+    window.addEventListener("keydown", handleEscapeKey);
+    return () => window.removeEventListener("keydown", handleEscapeKey);
+  }, [showAlertDialog, handleAcknowledgeAlert]);
+
   const handleAuth = () => {
     if (userData.name.trim() && userData.id.trim()) {
+      ensureAudioContext();
       setAuthDialogOpen(false);
     }
+  };
+
+  const handleToggleSound = () => {
+    ensureAudioContext();
+    setSoundEnabled((prev) => {
+      const nextSoundState = !prev;
+      localStorage.setItem("airnote:sound", String(nextSoundState));
+      return nextSoundState;
+    });
   };
 
   const handleSendNotice = () => {
@@ -291,7 +616,7 @@ const App = () => {
       return;
     }
     setSelectedFile(selectedAttachment);
-    event.target.value = ""; // allows re-selecting the same file later
+    event.target.value = "";
   };
 
   const handlePreview = () => {
@@ -322,11 +647,20 @@ const App = () => {
     }
   };
 
-  const handleRaggingAlert = () => {
+  const handleConfirmBroadcast = () => {
     if (!socket) return;
     socket.emit("ragging_alert", {
       message: "URGENT: Ragging Alert! Please help immediately!",
     });
+    setConfirmAlertOpen(false);
+    setBroadcastToastOpen(true);
+  };
+
+  const handleOpenLatestAlert = () => {
+    if (raggingAlerts.length === 0) return;
+    setCurrentAlert(raggingAlerts[raggingAlerts.length - 1]);
+    setAlertStartedAt(Date.now());
+    setShowAlertDialog(true);
   };
 
   const renderFilePreview = (attachment) => {
@@ -374,6 +708,12 @@ const App = () => {
     if (isMobile) setDrawerOpen(false);
   };
 
+  const formatElapsedTime = (totalSeconds) => {
+    const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
+    const seconds = String(totalSeconds % 60).padStart(2, "0");
+    return `${minutes}:${seconds}`;
+  };
+
   const activeChatMessages = selectedUser
     ? chatMessages[selectedUser.id] || []
     : [];
@@ -386,7 +726,6 @@ const App = () => {
         bgcolor: "background.default",
       }}
     >
-      {/* Welcome Splash */}
       {showWelcome && (
         <Fade in={showWelcome} timeout={500}>
           <Box
@@ -397,7 +736,7 @@ const App = () => {
               alignItems: "center",
               justifyContent: "center",
               background: "linear-gradient(135deg, #09090b 0%, #18181b 100%)",
-              zIndex: 9999,
+              zIndex: 1500,
             }}
           >
             <Zoom in={showWelcome} timeout={500}>
@@ -420,103 +759,90 @@ const App = () => {
         </Fade>
       )}
 
-      {/* Ragging Alerts Banner */}
-      {raggingAlerts.length > 0 && (
-        <Box
-          sx={{
-            position: "fixed",
-            top: 0,
-            left: 0,
-            right: 0,
-            zIndex: 1000,
-            p: 2,
-          }}
-        >
-          {raggingAlerts.map((alert, alertIndex) => (
-            <Fade in={true} timeout={500} key={alertIndex}>
-              <Paper
-                sx={{
-                  p: 2,
-                  mb: 1,
-                  background:
-                    "linear-gradient(90deg, rgba(239,68,68,0.9), rgba(249,115,22,0.9))",
-                  backdropFilter: "blur(10px)",
-                  color: "white",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  borderRadius: "16px",
-                  border: "1px solid rgba(255,255,255,0.2)",
-                }}
-              >
-                <Box>
-                  <Typography variant="h6" fontWeight="bold">
-                    URGENT: Ragging Alert!
-                  </Typography>
-                  <Typography>
-                    From: {alert.from.name} (ID: {alert.from.id})
-                  </Typography>
-                  <Typography variant="caption">
-                    {new Date(alert.timestamp).toLocaleString()}
-                  </Typography>
-                </Box>
-                <IconButton
-                  color="inherit"
-                  onClick={() =>
-                    setRaggingAlerts((prev) =>
-                      prev.filter(
-                        (_, filterIndex) => filterIndex !== alertIndex,
-                      ),
-                    )
-                  }
-                >
-                  <WarningIcon />
-                </IconButton>
-              </Paper>
-            </Fade>
-          ))}
-        </Box>
-      )}
-
-      {/* Glass AppBar */}
       <AppBar
         position="fixed"
         sx={{ zIndex: (muiTheme) => muiTheme.zIndex.drawer + 2 }}
       >
-        <Toolbar>
+        <Toolbar sx={{ gap: { xs: 0.25, sm: 1 }, px: { xs: 1, sm: 3 } }}>
           <IconButton
             color="inherit"
             aria-label="open drawer"
             onClick={handleDrawerToggle}
             edge="start"
-            sx={{ mr: 2, display: { sm: "none" } }}
+            size={isMobile ? "small" : "medium"}
+            sx={{ mr: { xs: 0.5, sm: 2 }, display: { sm: "none" } }}
           >
             <MenuIcon />
           </IconButton>
           <Typography
-            variant="h6"
+            variant={isMobile ? "subtitle1" : "h6"}
             noWrap
             component="div"
-            sx={{ flexGrow: 1, fontWeight: 700, letterSpacing: "0.5px" }}
+            sx={{
+              flexGrow: 1,
+              fontWeight: 700,
+              letterSpacing: "0.5px",
+              minWidth: 0,
+            }}
           >
             Airnote
           </Typography>
+          <Tooltip title={soundEnabled ? "Mute all sounds" : "Unmute sounds"}>
+            <IconButton
+              color="inherit"
+              onClick={handleToggleSound}
+              size={isMobile ? "small" : "medium"}
+              aria-label={soundEnabled ? "Mute all sounds" : "Unmute sounds"}
+            >
+              {soundEnabled ? (
+                <VolumeUpIcon fontSize={isMobile ? "small" : "medium"} />
+              ) : (
+                <VolumeOffIcon fontSize={isMobile ? "small" : "medium"} />
+              )}
+            </IconButton>
+          </Tooltip>
+          <Tooltip
+            title={
+              raggingAlerts.length > 0
+                ? "View active emergency alerts"
+                : "No active alerts"
+            }
+          >
+            <span>
+              <IconButton
+                color="inherit"
+                disabled={raggingAlerts.length === 0}
+                onClick={handleOpenLatestAlert}
+                size={isMobile ? "small" : "medium"}
+                aria-label="View emergency alerts"
+              >
+                <Badge badgeContent={raggingAlerts.length} color="error">
+                  <NotificationsIcon fontSize={isMobile ? "small" : "medium"} />
+                </Badge>
+              </IconButton>
+            </span>
+          </Tooltip>
           <Box
             sx={{
               display: "flex",
               alignItems: "center",
-              gap: 1,
-              px: 1.5,
-              py: 0.75,
+              gap: 0.75,
+              px: { xs: 1, sm: 1.5 },
+              py: 0.6,
               borderRadius: "999px",
               border: "1px solid rgba(255,255,255,0.08)",
               bgcolor: "rgba(255,255,255,0.03)",
+              flexShrink: 0,
             }}
           >
             <StatusDot isOnline={isConnected} />
             <Typography
               variant="caption"
-              sx={{ color: "text.secondary", fontWeight: 600 }}
+              sx={{
+                color: "text.secondary",
+                fontWeight: 600,
+                display: { xs: "none", sm: "block" },
+              }}
             >
               {isConnected ? "Live" : "Offline"}
             </Typography>
@@ -524,17 +850,16 @@ const App = () => {
         </Toolbar>
       </AppBar>
 
-      {/* Glass Drawer */}
       <Drawer
         variant={isMobile ? "temporary" : "persistent"}
         open={drawerOpen}
         onClose={handleDrawerToggle}
         ModalProps={{ keepMounted: true }}
         sx={{
-          width: isMobile ? "100%" : drawerWidth,
+          width: isMobile ? "min(85vw, 320px)" : drawerWidth,
           flexShrink: 0,
           "& .MuiDrawer-paper": {
-            width: isMobile ? "100%" : drawerWidth,
+            width: isMobile ? "min(85vw, 320px)" : drawerWidth,
             boxSizing: "border-box",
             borderRight: "none",
           },
@@ -566,8 +891,11 @@ const App = () => {
               Connected Users
             </Typography>
             {isMobile && (
-              <IconButton onClick={handleDrawerToggle}>
-                <MenuIcon />
+              <IconButton
+                onClick={handleDrawerToggle}
+                aria-label="close drawer"
+              >
+                <CloseIcon />
               </IconButton>
             )}
           </Box>
@@ -619,21 +947,20 @@ const App = () => {
         </Box>
       </Drawer>
 
-      {/* Main Content */}
       <Box
         component="main"
         sx={{
           flexGrow: 1,
-          p: 3,
+          p: { xs: 1.5, sm: 3 },
           width: { sm: `calc(100% - ${drawerWidth}px)` },
           ml: { sm: `${drawerWidth}px` },
-          mt: "64px",
+          minWidth: 0,
           position: "relative",
           zIndex: 1,
         }}
       >
+        <Toolbar />
         <Grid container spacing={2}>
-          {/* Notice Board */}
           <Grid item xs={12} md={8}>
             <Paper
               sx={{
@@ -646,7 +973,6 @@ const App = () => {
                 boxShadow: "0 8px 32px 0 rgba(0, 0, 0, 0.3)",
               }}
             >
-              {/* Skeleton loaders while connecting */}
               {!isConnected &&
                 notices.length === 0 &&
                 [0, 1, 2].map((skeletonIndex) => (
@@ -663,7 +989,6 @@ const App = () => {
                   </NoticeCard>
                 ))}
 
-              {/* Empty state */}
               {isConnected && notices.length === 0 && (
                 <Box
                   sx={{
@@ -727,7 +1052,6 @@ const App = () => {
               <div ref={noticesEndRef} />
             </Paper>
 
-            {/* Notice Composer */}
             <Box
               sx={{
                 mt: 2,
@@ -808,7 +1132,6 @@ const App = () => {
             </Box>
           </Grid>
 
-          {/* Chat & Alerts Panel */}
           <Grid item xs={12} md={4}>
             <Paper
               sx={{
@@ -848,7 +1171,8 @@ const App = () => {
                     </Avatar>
                     <Typography
                       variant={isMobile ? "subtitle1" : "h6"}
-                      sx={{ fontWeight: 700 }}
+                      noWrap
+                      sx={{ fontWeight: 700, minWidth: 0 }}
                     >
                       {selectedUser.name}
                     </Typography>
@@ -966,7 +1290,7 @@ const App = () => {
               variant="contained"
               fullWidth
               sx={{ mt: 2, py: isMobile ? 1.5 : 2 }}
-              onClick={handleRaggingAlert}
+              onClick={() => setConfirmAlertOpen(true)}
             >
               <WarningIcon sx={{ mr: 1 }} /> Ragging Alert
             </RaggingAlertButton>
@@ -974,7 +1298,6 @@ const App = () => {
         </Grid>
       </Box>
 
-      {/* Auth Dialog */}
       <Dialog
         open={authDialogOpen}
         PaperProps={{
@@ -1032,7 +1355,6 @@ const App = () => {
         </DialogActions>
       </Dialog>
 
-      {/* Preview Dialog */}
       <Dialog
         open={previewOpen}
         onClose={() => setPreviewOpen(false)}
@@ -1087,63 +1409,249 @@ const App = () => {
         </DialogActions>
       </Dialog>
 
-      {/* Ragging Alert Dialog */}
       <Dialog
-        open={showAlertDialog}
-        onClose={() => setShowAlertDialog(false)}
-        maxWidth="sm"
+        open={confirmAlertOpen}
+        onClose={() => setConfirmAlertOpen(false)}
+        maxWidth="xs"
         fullWidth
         PaperProps={{
           sx: {
             borderRadius: "20px",
-            background: "rgba(24, 24, 27, 0.9)",
+            background: "rgba(24, 24, 27, 0.92)",
             backdropFilter: "blur(16px)",
-            border: "1px solid rgba(239, 68, 68, 0.3)",
+            border: "1px solid rgba(239, 68, 68, 0.35)",
           },
         }}
       >
         <DialogTitle
           sx={{
-            background: "linear-gradient(90deg, #ef4444, #f97316)",
-            color: "white",
-            borderRadius: "20px 20px 0 0",
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            color: "#fca5a5",
+            fontWeight: 700,
           }}
         >
-          <Box sx={{ display: "flex", alignItems: "center" }}>
-            <WarningIcon sx={{ mr: 1 }} /> URGENT: Ragging Alert!
-          </Box>
+          <WarningIcon /> Broadcast Emergency Alert?
         </DialogTitle>
-        <DialogContent sx={{ mt: 2 }}>
-          {currentAlert && (
-            <Box>
-              <Typography variant="h6" gutterBottom>
-                From: {currentAlert.from.name} (ID: {currentAlert.from.id})
-              </Typography>
-              <Typography variant="body1" gutterBottom>
-                {currentAlert.message}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {new Date(currentAlert.timestamp).toLocaleString()}
-              </Typography>
-            </Box>
-          )}
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            This sends an immediate, full-screen emergency alert with a siren to
+            every connected student on the network. Use it only for a genuine
+            ragging emergency.
+          </Typography>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ p: 2, pt: 0 }}>
+          <Button onClick={() => setConfirmAlertOpen(false)} color="inherit">
+            Cancel
+          </Button>
           <Button
-            onClick={() => setShowAlertDialog(false)}
+            onClick={handleConfirmBroadcast}
             variant="contained"
             sx={{
               background: "linear-gradient(90deg, #ef4444, #f97316)",
-              color: "white",
+              color: "#fff",
+              fontWeight: 700,
               "&:hover": {
                 background: "linear-gradient(90deg, #dc2626, #ea580c)",
               },
             }}
           >
-            Acknowledge
+            Broadcast Alert
           </Button>
         </DialogActions>
       </Dialog>
+
+      {showAlertDialog && currentAlert && (
+        <AlertOverlay
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="ragging-alert-title"
+        >
+          <EdgeGlow disableMotion={prefersReducedMotion} />
+          <AlertCard
+            disableMotion={prefersReducedMotion}
+            key={`${currentAlert.from.id}-${currentAlert.timestamp}`}
+          >
+            <Box
+              sx={{
+                position: "relative",
+                width: 96,
+                height: 96,
+                mx: "auto",
+                mb: 3,
+              }}
+            >
+              <SirenHaloRing
+                ringDelay="0s"
+                disableMotion={prefersReducedMotion}
+              />
+              <SirenHaloRing
+                ringDelay="0.9s"
+                disableMotion={prefersReducedMotion}
+              />
+              <Box
+                sx={{
+                  position: "absolute",
+                  inset: 12,
+                  borderRadius: "50%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  background: "linear-gradient(135deg, #ef4444, #f97316)",
+                  boxShadow: "0 0 40px rgba(239, 68, 68, 0.6)",
+                }}
+              >
+                <WarningIcon sx={{ fontSize: 40, color: "#fff" }} />
+              </Box>
+            </Box>
+
+            <Typography
+              sx={{
+                letterSpacing: "0.35em",
+                fontSize: "0.7rem",
+                fontWeight: 700,
+                color: "#f87171",
+                mb: 1,
+              }}
+            >
+              EMERGENCY BROADCAST
+            </Typography>
+            <Typography
+              id="ragging-alert-title"
+              variant={isMobile ? "h5" : "h4"}
+              sx={{ fontWeight: 800, color: "#fee2e2" }}
+            >
+              Ragging Alert Reported
+            </Typography>
+
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1.5,
+                p: 1.5,
+                my: 2.5,
+                borderRadius: "16px",
+                background: "rgba(255,255,255,0.04)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                textAlign: "left",
+              }}
+            >
+              <Avatar
+                sx={{
+                  background: "linear-gradient(135deg, #ef4444, #f97316)",
+                  width: 44,
+                  height: 44,
+                  flexShrink: 0,
+                }}
+              >
+                <PersonIcon />
+              </Avatar>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography noWrap sx={{ fontWeight: 700 }}>
+                  {currentAlert.from.name}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  ID: {currentAlert.from.id} ·{" "}
+                  {new Date(currentAlert.timestamp).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </Typography>
+              </Box>
+              <Chip
+                label="SENDER"
+                size="small"
+                sx={{
+                  ml: "auto",
+                  flexShrink: 0,
+                  bgcolor: "rgba(239,68,68,0.15)",
+                  color: "#fca5a5",
+                  fontWeight: 700,
+                  fontSize: "0.65rem",
+                }}
+              />
+            </Box>
+
+            <Typography variant="body1" color="text.secondary">
+              {currentAlert.message}
+            </Typography>
+
+            <Box>
+              <TimerChip>
+                <TimerDot disableMotion={prefersReducedMotion} />
+                <Typography
+                  sx={{
+                    fontWeight: 700,
+                    letterSpacing: "0.1em",
+                    color: "#fca5a5",
+                    fontVariantNumeric: "tabular-nums",
+                    fontSize: "0.85rem",
+                  }}
+                >
+                  ACTIVE FOR {formatElapsedTime(elapsedSeconds)}
+                </Typography>
+              </TimerChip>
+            </Box>
+
+            {raggingAlerts.length > 1 && (
+              <Typography
+                variant="caption"
+                display="block"
+                color="text.secondary"
+                sx={{ mb: 1 }}
+              >
+                {raggingAlerts.length - 1} more alert
+                {raggingAlerts.length > 2 ? "s" : ""} pending after this one
+              </Typography>
+            )}
+
+            <AcknowledgeButton
+              autoFocus
+              fullWidth
+              onClick={handleAcknowledgeAlert}
+              startIcon={<CheckCircleOutlineIcon />}
+            >
+              Acknowledge &amp; Silence
+            </AcknowledgeButton>
+            {raggingAlerts.length > 1 && (
+              <Button
+                fullWidth
+                color="inherit"
+                onClick={handleDismissAllAlerts}
+                sx={{ mt: 1, color: "text.secondary" }}
+              >
+                Dismiss all {raggingAlerts.length} alerts
+              </Button>
+            )}
+            <Typography
+              variant="caption"
+              display="block"
+              color="text.secondary"
+              sx={{ mt: 1.5 }}
+            >
+              Acknowledging silences the siren on this device. Esc also works.
+            </Typography>
+          </AlertCard>
+        </AlertOverlay>
+      )}
+
+      <Snackbar
+        open={broadcastToastOpen}
+        autoHideDuration={4000}
+        onClose={() => setBroadcastToastOpen(false)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <Alert
+          onClose={() => setBroadcastToastOpen(false)}
+          severity="error"
+          variant="filled"
+          sx={{ borderRadius: "12px", fontWeight: 600 }}
+        >
+          Emergency alert broadcast to all connected students.
+        </Alert>
+      </Snackbar>
     </Box>
   );
 };
