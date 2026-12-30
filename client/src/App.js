@@ -22,6 +22,9 @@ import {
   Fade,
   Zoom,
   Grow,
+  Badge,
+  Chip,
+  Skeleton,
   useTheme,
   useMediaQuery,
 } from "@mui/material";
@@ -35,15 +38,19 @@ import {
 } from "@mui/icons-material";
 import io from "socket.io-client";
 
-// 🎨 Premium Animations
+// Config from env (dev) with same-origin fallback (production/LAN)
+const SOCKET_SERVER_URL =
+  process.env.REACT_APP_SOCKET_URL || window.location.origin;
+
+// 🎨 Animations
 const fadeIn = keyframes`
-  from { opacity: 0; transform: translateY(20px); } 
+  from { opacity: 0; transform: translateY(20px); }
   to { opacity: 1; transform: translateY(0); }
 `;
-const pulseGlow = keyframes`
-  0% { box-shadow: 0 0 0 0 rgba(139, 92, 246, 0.4); }
-  70% { box-shadow: 0 0 0 10px rgba(139, 92, 246, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(139, 92, 246, 0); }
+const livePulse = keyframes`
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5); }
+  70% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
 `;
 const alertGlow = keyframes`
   0% { background-position: 0% 50%; }
@@ -68,10 +75,10 @@ const NoticeCard = styled(Paper)(({ theme }) => ({
 
 // 💬 Modern Chat Bubble
 const ChatBubble = styled(Box)(({ theme, isSelf }) => ({
-  padding: theme.spacing(1.5, 2.5),
+  padding: theme.spacing(1.25, 2),
   borderRadius: isSelf ? "20px 20px 4px 20px" : "20px 20px 20px 4px",
   maxWidth: "80%",
-  marginBottom: theme.spacing(1.5),
+  marginBottom: theme.spacing(1),
   background: isSelf
     ? "linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%)"
     : "rgba(255, 255, 255, 0.05)",
@@ -83,7 +90,7 @@ const ChatBubble = styled(Box)(({ theme, isSelf }) => ({
 }));
 
 // 🚨 Cinematic Ragging Alert Button
-const RaggingAlertButton = styled(Button)(({ theme }) => ({
+const RaggingAlertButton = styled(Button)(() => ({
   background: "linear-gradient(90deg, #ef4444, #f97316, #ef4444)",
   backgroundSize: "200% 200%",
   animation: `${alertGlow} 3s ease infinite`,
@@ -100,17 +107,15 @@ const RaggingAlertButton = styled(Button)(({ theme }) => ({
   },
 }));
 
-// 🔔 Notification Dot
-const NotificationDot = styled("div")(({ theme }) => ({
-  width: 10,
-  height: 10,
+// 🟢 Live Connection Dot
+const StatusDot = styled("span")(({ isOnline }) => ({
+  width: 8,
+  height: 8,
   borderRadius: "50%",
-  background: "#10b981",
-  boxShadow: "0 0 10px #10b981",
-  position: "absolute",
-  top: 10,
-  right: 10,
-  animation: `${pulseGlow} 2s infinite`,
+  display: "inline-block",
+  background: isOnline ? "#10b981" : "#ef4444",
+  boxShadow: isOnline ? "0 0 10px #10b981" : "0 0 10px #ef4444",
+  animation: isOnline ? `${livePulse} 2s infinite` : "none",
 }));
 
 const drawerWidth = 280;
@@ -120,6 +125,7 @@ const App = () => {
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
   const [drawerOpen, setDrawerOpen] = useState(!isMobile);
   const [socket, setSocket] = useState(null);
+  const [isConnected, setIsConnected] = useState(false);
   const [users, setUsers] = useState([]);
   const [notices, setNotices] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
@@ -127,6 +133,7 @@ const App = () => {
   const [authDialogOpen, setAuthDialogOpen] = useState(true);
   const [userData, setUserData] = useState({ name: "", id: "" });
   const [newNotice, setNewNotice] = useState("");
+  const [messageDraft, setMessageDraft] = useState("");
   const [selectedFile, setSelectedFile] = useState(null);
   const [showWelcome, setShowWelcome] = useState(true);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -136,9 +143,11 @@ const App = () => {
   const [currentAlert, setCurrentAlert] = useState(null);
   const [unreadMessages, setUnreadMessages] = useState({});
 
-  // Pro-Fix: Refs to prevent stale closures in Socket.IO listeners
+  // Refs to prevent stale closures in Socket.IO listeners
   const userDataRef = useRef(userData);
   const selectedUserRef = useRef(selectedUser);
+  const noticesEndRef = useRef(null);
+  const messagesEndRef = useRef(null);
 
   useEffect(() => {
     userDataRef.current = userData;
@@ -147,11 +156,27 @@ const App = () => {
     selectedUserRef.current = selectedUser;
   }, [selectedUser]);
 
-  // Socket Initialization (Fixed to run ONLY ONCE)
+  // Auto-scroll: notices
+  useEffect(() => {
+    noticesEndRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+    });
+  }, [notices]);
+
+  // Auto-scroll: chat
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+    });
+  }, [chatMessages, selectedUser]);
+
+  // Socket Initialization (runs ONLY ONCE)
   useEffect(() => {
     const welcomeTimer = setTimeout(() => setShowWelcome(false), 3000);
 
-    const socketInstance = io("http://localhost:3001", {
+    const socketInstance = io(SOCKET_SERVER_URL, {
       transports: ["websocket"],
       upgrade: false,
       reconnection: true,
@@ -159,12 +184,13 @@ const App = () => {
       reconnectionDelay: 1000,
     });
 
-    socketInstance.on("connect", () => console.log("Connected to server"));
-    socketInstance.on("connect_error", (error) =>
-      console.error("Connection error:", error),
-    );
+    socketInstance.on("connect", () => setIsConnected(true));
+    socketInstance.on("connect_error", (error) => {
+      setIsConnected(false);
+      console.error("Connection error:", error.message);
+    });
     socketInstance.on("disconnect", (reason) => {
-      console.log("Disconnected:", reason);
+      setIsConnected(false);
       if (reason === "io server disconnect") socketInstance.connect();
     });
 
@@ -207,12 +233,18 @@ const App = () => {
     };
   }, []);
 
-  // Handle Authentication separately to prevent socket reconnection loops
+  // Authenticate once socket is ready
   useEffect(() => {
     if (socket && socket.connected && userData.name && userData.id) {
       socket.emit("authenticate", userData);
     }
   }, [socket, userData]);
+
+  const handleAuth = () => {
+    if (userData.name.trim() && userData.id.trim()) {
+      setAuthDialogOpen(false);
+    }
+  };
 
   const handleSendNotice = () => {
     if (!newNotice.trim() && !selectedFile) return;
@@ -224,9 +256,9 @@ const App = () => {
 
     if (selectedFile) {
       const reader = new FileReader();
-      reader.onload = (e) => {
+      reader.onload = (readerEvent) => {
         notice.file = {
-          data: e.target.result,
+          data: readerEvent.target.result,
           name: selectedFile.name,
           type: selectedFile.type,
         };
@@ -241,32 +273,36 @@ const App = () => {
     }
   };
 
-  const handleAuth = () => {
-    if (userData.name && userData.id) {
-      setAuthDialogOpen(false);
-    }
+  const handleSendPrivateMessage = () => {
+    const trimmedMessage = messageDraft.trim();
+    if (!trimmedMessage || !selectedUser || !socket) return;
+    socket.emit("private_message", {
+      recipientId: selectedUser.id,
+      message: trimmedMessage,
+    });
+    setMessageDraft("");
   };
 
   const handleFileSelect = (event) => {
-    const file = event.target.files[0];
-    if (file) {
-      if (file.size > 10 * 1024 * 1024) {
-        alert("File size should be less than 10MB");
-        return;
-      }
-      setSelectedFile(file);
+    const selectedAttachment = event.target.files[0];
+    if (!selectedAttachment) return;
+    if (selectedAttachment.size > 10 * 1024 * 1024) {
+      alert("File size should be less than 10MB");
+      return;
     }
+    setSelectedFile(selectedAttachment);
+    event.target.value = ""; // allows re-selecting the same file later
   };
 
   const handlePreview = () => {
     if (!newNotice.trim() && !selectedFile) return;
     if (selectedFile) {
       const reader = new FileReader();
-      reader.onload = (e) => {
+      reader.onload = (readerEvent) => {
         setPreviewData({
           content: newNotice.trim(),
           file: {
-            data: e.target.result,
+            data: readerEvent.target.result,
             name: selectedFile.name,
             type: selectedFile.type,
           },
@@ -293,13 +329,13 @@ const App = () => {
     });
   };
 
-  const renderFilePreview = (fileData) => {
-    if (!fileData || !fileData.data) return null;
-    if (fileData.type.startsWith("image/")) {
+  const renderFilePreview = (attachment) => {
+    if (!attachment || !attachment.data) return null;
+    if (attachment.type.startsWith("image/")) {
       return (
         <img
-          src={fileData.data}
-          alt="Notice"
+          src={attachment.data}
+          alt="Notice attachment"
           style={{
             maxWidth: "100%",
             borderRadius: "12px",
@@ -308,10 +344,10 @@ const App = () => {
         />
       );
     }
-    if (fileData.type === "application/pdf") {
+    if (attachment.type === "application/pdf") {
       return (
         <embed
-          src={fileData.data}
+          src={attachment.data}
           type="application/pdf"
           width="100%"
           height="500px"
@@ -319,10 +355,10 @@ const App = () => {
         />
       );
     }
-    if (fileData.type.startsWith("video/")) {
+    if (attachment.type.startsWith("video/")) {
       return (
         <video controls style={{ maxWidth: "100%", borderRadius: "12px" }}>
-          <source src={fileData.data} type={fileData.type} />
+          <source src={attachment.data} type={attachment.type} />
         </video>
       );
     }
@@ -333,9 +369,14 @@ const App = () => {
 
   const handleUserSelect = (user) => {
     setSelectedUser(user);
+    setMessageDraft("");
     setUnreadMessages((prev) => ({ ...prev, [user.id]: 0 }));
     if (isMobile) setDrawerOpen(false);
   };
+
+  const activeChatMessages = selectedUser
+    ? chatMessages[selectedUser.id] || []
+    : [];
 
   return (
     <Box
@@ -345,16 +386,13 @@ const App = () => {
         bgcolor: "background.default",
       }}
     >
-      {/* Premium Welcome Screen */}
+      {/* Welcome Splash */}
       {showWelcome && (
         <Fade in={showWelcome} timeout={500}>
           <Box
             sx={{
               position: "fixed",
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
+              inset: 0,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -373,8 +411,6 @@ const App = () => {
                   fontWeight: 800,
                   textAlign: "center",
                   px: 2,
-                  fontFamily: '"Space Grotesk", sans-serif',
-                  letterSpacing: "-0.02em",
                 }}
               >
                 Welcome to Airnote
@@ -396,8 +432,8 @@ const App = () => {
             p: 2,
           }}
         >
-          {raggingAlerts.map((alert, index) => (
-            <Fade in={true} timeout={500} key={index}>
+          {raggingAlerts.map((alert, alertIndex) => (
+            <Fade in={true} timeout={500} key={alertIndex}>
               <Paper
                 sx={{
                   p: 2,
@@ -428,7 +464,9 @@ const App = () => {
                   color="inherit"
                   onClick={() =>
                     setRaggingAlerts((prev) =>
-                      prev.filter((_, i) => i !== index),
+                      prev.filter(
+                        (_, filterIndex) => filterIndex !== alertIndex,
+                      ),
                     )
                   }
                 >
@@ -443,7 +481,7 @@ const App = () => {
       {/* Glass AppBar */}
       <AppBar
         position="fixed"
-        sx={{ zIndex: (theme) => theme.zIndex.drawer + 2 }}
+        sx={{ zIndex: (muiTheme) => muiTheme.zIndex.drawer + 2 }}
       >
         <Toolbar>
           <IconButton
@@ -459,19 +497,30 @@ const App = () => {
             variant="h6"
             noWrap
             component="div"
-            sx={{
-              flexGrow: 1,
-              fontWeight: "bold",
-              letterSpacing: "1px",
-              fontSize: isMobile ? "1rem" : "1.25rem",
-              fontFamily: '"Space Grotesk", sans-serif',
-            }}
+            sx={{ flexGrow: 1, fontWeight: 700, letterSpacing: "0.5px" }}
           >
             Airnote
           </Typography>
-          <IconButton color="inherit">
-            <NotificationsIcon />
-          </IconButton>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              px: 1.5,
+              py: 0.75,
+              borderRadius: "999px",
+              border: "1px solid rgba(255,255,255,0.08)",
+              bgcolor: "rgba(255,255,255,0.03)",
+            }}
+          >
+            <StatusDot isOnline={isConnected} />
+            <Typography
+              variant="caption"
+              sx={{ color: "text.secondary", fontWeight: 600 }}
+            >
+              {isConnected ? "Live" : "Offline"}
+            </Typography>
+          </Box>
         </Toolbar>
       </AppBar>
 
@@ -512,11 +561,7 @@ const App = () => {
           >
             <Typography
               variant="subtitle1"
-              sx={{
-                fontWeight: "bold",
-                color: "text.secondary",
-                fontFamily: '"Space Grotesk", sans-serif',
-              }}
+              sx={{ fontWeight: 700, color: "text.secondary" }}
             >
               Connected Users
             </Typography>
@@ -527,49 +572,54 @@ const App = () => {
             )}
           </Box>
           <List sx={{ flex: 1, overflow: "auto" }}>
-            {users.map((user, index) => (
-              <Grow in={true} timeout={index * 100} key={user.id}>
-                <ListItem
-                  button
-                  onClick={() => handleUserSelect(user)}
-                  sx={{
-                    mb: 1,
-                    borderRadius: "12px",
-                    position: "relative",
-                    transition: "all 0.2s ease",
-                    "&:hover": { bgcolor: "rgba(255,255,255,0.05)" },
-                    bgcolor:
-                      selectedUser?.id === user.id
-                        ? "rgba(139, 92, 246, 0.1)"
-                        : "transparent",
-                    border:
-                      selectedUser?.id === user.id
-                        ? "1px solid rgba(139, 92, 246, 0.3)"
-                        : "1px solid transparent",
-                  }}
-                >
-                  <Avatar
+            {users
+              .filter((connectedUser) => connectedUser.id !== userData.id)
+              .map((user) => (
+                <Grow in={true} timeout={350} key={user.id}>
+                  <ListItem
+                    button
+                    onClick={() => handleUserSelect(user)}
                     sx={{
-                      mr: 2,
-                      background:
-                        "linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%)",
+                      mb: 1,
+                      borderRadius: "12px",
+                      transition: "all 0.2s ease",
+                      "&:hover": { bgcolor: "rgba(255,255,255,0.05)" },
+                      bgcolor:
+                        selectedUser?.id === user.id
+                          ? "rgba(139, 92, 246, 0.1)"
+                          : "transparent",
+                      border:
+                        selectedUser?.id === user.id
+                          ? "1px solid rgba(139, 92, 246, 0.3)"
+                          : "1px solid transparent",
                     }}
                   >
-                    <PersonIcon />
-                  </Avatar>
-                  <ListItemText
-                    primary={user.name}
-                    secondary={`ID: ${user.id}`}
-                  />
-                  {unreadMessages[user.id] > 0 && <NotificationDot />}
-                </ListItem>
-              </Grow>
-            ))}
+                    <Badge
+                      badgeContent={unreadMessages[user.id] || 0}
+                      color="secondary"
+                      sx={{ mr: 2 }}
+                    >
+                      <Avatar
+                        sx={{
+                          background:
+                            "linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%)",
+                        }}
+                      >
+                        <PersonIcon />
+                      </Avatar>
+                    </Badge>
+                    <ListItemText
+                      primary={user.name}
+                      secondary={`ID: ${user.id}`}
+                    />
+                  </ListItem>
+                </Grow>
+              ))}
           </List>
         </Box>
       </Drawer>
 
-      {/* Main Content Area */}
+      {/* Main Content */}
       <Box
         component="main"
         sx={{
@@ -596,7 +646,25 @@ const App = () => {
                 boxShadow: "0 8px 32px 0 rgba(0, 0, 0, 0.3)",
               }}
             >
-              {notices.length === 0 && (
+              {/* Skeleton loaders while connecting */}
+              {!isConnected &&
+                notices.length === 0 &&
+                [0, 1, 2].map((skeletonIndex) => (
+                  <NoticeCard key={`skeleton-${skeletonIndex}`}>
+                    <Box
+                      sx={{ display: "flex", alignItems: "center", mb: 1.5 }}
+                    >
+                      <Skeleton variant="circular" width={32} height={32} />
+                      <Skeleton width={120} sx={{ ml: 1.5 }} />
+                      <Skeleton width={60} sx={{ ml: "auto" }} />
+                    </Box>
+                    <Skeleton width="100%" />
+                    <Skeleton width="60%" />
+                  </NoticeCard>
+                ))}
+
+              {/* Empty state */}
+              {isConnected && notices.length === 0 && (
                 <Box
                   sx={{
                     display: "flex",
@@ -608,19 +676,15 @@ const App = () => {
                   }}
                 >
                   <NotificationsIcon sx={{ fontSize: 60, mb: 2 }} />
-                  <Typography
-                    variant="h6"
-                    fontFamily='"Space Grotesk", sans-serif'
-                  >
-                    No notices yet
-                  </Typography>
+                  <Typography variant="h6">No notices yet</Typography>
                   <Typography variant="body2">
                     Be the first to drop an update!
                   </Typography>
                 </Box>
               )}
-              {notices.map((notice, index) => (
-                <Grow in={true} timeout={index * 100} key={index}>
+
+              {notices.map((notice, noticeIndex) => (
+                <Grow in={true} timeout={350} key={noticeIndex}>
                   <NoticeCard>
                     <Box sx={{ display: "flex", alignItems: "center", mb: 1 }}>
                       <Avatar
@@ -636,10 +700,7 @@ const App = () => {
                       </Avatar>
                       <Typography
                         variant={isMobile ? "body2" : "subtitle2"}
-                        sx={{
-                          fontWeight: "bold",
-                          fontFamily: '"Space Grotesk", sans-serif',
-                        }}
+                        sx={{ fontWeight: 700 }}
                       >
                         {notice.from.name}
                       </Typography>
@@ -647,7 +708,10 @@ const App = () => {
                         variant="caption"
                         sx={{ ml: "auto", color: "text.secondary" }}
                       >
-                        {new Date(notice.timestamp).toLocaleTimeString()}
+                        {new Date(notice.timestamp).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
                       </Typography>
                     </Box>
                     <Typography
@@ -660,77 +724,86 @@ const App = () => {
                   </NoticeCard>
                 </Grow>
               ))}
+              <div ref={noticesEndRef} />
             </Paper>
 
-            {/* Notice Input Box */}
+            {/* Notice Composer */}
             <Box
               sx={{
                 mt: 2,
-                display: "flex",
-                gap: 1,
                 p: 2,
                 borderRadius: "20px",
                 background: "rgba(255, 255, 255, 0.03)",
                 border: "1px solid rgba(255, 255, 255, 0.08)",
-                flexDirection: isMobile ? "column" : "row",
               }}
             >
-              <TextField
-                fullWidth
-                variant="outlined"
-                placeholder="Type your notice..."
-                value={newNotice}
-                onChange={(e) => setNewNotice(e.target.value)}
-                error={!newNotice.trim() && !selectedFile}
-                helperText={
-                  !newNotice.trim() && !selectedFile
-                    ? "Please enter a message or attach a file"
-                    : " "
-                }
-              />
+              {selectedFile && (
+                <Chip
+                  label={`📎 ${selectedFile.name}`}
+                  onDelete={() => setSelectedFile(null)}
+                  color="secondary"
+                  variant="outlined"
+                  sx={{ mb: 1.5, maxWidth: "100%" }}
+                />
+              )}
               <Box
                 sx={{
                   display: "flex",
                   gap: 1,
-                  justifyContent: isMobile ? "space-between" : "flex-end",
-                  width: isMobile ? "100%" : "auto",
+                  flexDirection: isMobile ? "column" : "row",
                 }}
               >
-                <input
-                  accept="image/*,application/pdf,video/*"
-                  style={{ display: "none" }}
-                  id="file-input"
-                  type="file"
-                  onChange={handleFileSelect}
-                />
-                <label htmlFor="file-input">
-                  <IconButton
-                    component="span"
-                    sx={{
-                      bgcolor: "rgba(255,255,255,0.05)",
-                      border: "1px solid rgba(255,255,255,0.1)",
-                      "&:hover": { bgcolor: "rgba(255,255,255,0.1)" },
-                    }}
-                  >
-                    <AttachFileIcon />
-                  </IconButton>
-                </label>
-                <Button
+                <TextField
+                  fullWidth
                   variant="outlined"
-                  color="primary"
-                  onClick={handlePreview}
-                  disabled={!newNotice.trim() && !selectedFile}
+                  placeholder="Type your notice..."
+                  value={newNotice}
+                  onChange={(event) => setNewNotice(event.target.value)}
+                />
+                <Box
+                  sx={{
+                    display: "flex",
+                    gap: 1,
+                    justifyContent: isMobile ? "space-between" : "flex-end",
+                    width: isMobile ? "100%" : "auto",
+                  }}
                 >
-                  Preview
-                </Button>
-                <Button
-                  variant="contained"
-                  color="primary"
-                  onClick={handleSendNotice}
-                  disabled={!newNotice.trim() && !selectedFile}
-                >
-                  <SendIcon />
-                </Button>
+                  <input
+                    accept="image/*,application/pdf,video/*"
+                    style={{ display: "none" }}
+                    id="file-input"
+                    type="file"
+                    onChange={handleFileSelect}
+                  />
+                  <label htmlFor="file-input">
+                    <IconButton
+                      component="span"
+                      sx={{
+                        bgcolor: "rgba(255,255,255,0.05)",
+                        border: "1px solid rgba(255,255,255,0.1)",
+                        "&:hover": { bgcolor: "rgba(255,255,255,0.1)" },
+                      }}
+                    >
+                      <AttachFileIcon />
+                    </IconButton>
+                  </label>
+                  <Button
+                    variant="outlined"
+                    color="primary"
+                    onClick={handlePreview}
+                    disabled={!newNotice.trim() && !selectedFile}
+                  >
+                    Preview
+                  </Button>
+                  <Button
+                    variant="contained"
+                    color="primary"
+                    onClick={handleSendNotice}
+                    disabled={!newNotice.trim() && !selectedFile}
+                  >
+                    <SendIcon />
+                  </Button>
+                </Box>
               </Box>
             </Box>
           </Grid>
@@ -741,7 +814,7 @@ const App = () => {
               sx={{
                 p: 2.5,
                 height: isMobile ? "40vh" : "70vh",
-                overflow: "auto",
+                overflow: "hidden",
                 borderRadius: "20px",
                 background: "rgba(255, 255, 255, 0.03)",
                 border: "1px solid rgba(255, 255, 255, 0.08)",
@@ -760,8 +833,7 @@ const App = () => {
                     sx={{
                       display: "flex",
                       alignItems: "center",
-                      mb: 2,
-                      pb: 1,
+                      pb: 1.5,
                       borderBottom: "1px solid rgba(255,255,255,0.08)",
                     }}
                   >
@@ -776,12 +848,9 @@ const App = () => {
                     </Avatar>
                     <Typography
                       variant={isMobile ? "subtitle1" : "h6"}
-                      sx={{
-                        fontWeight: "bold",
-                        fontFamily: '"Space Grotesk", sans-serif',
-                      }}
+                      sx={{ fontWeight: 700 }}
                     >
-                      Chat with {selectedUser.name}
+                      {selectedUser.name}
                     </Typography>
                   </Box>
                   <Box
@@ -790,36 +859,88 @@ const App = () => {
                       overflow: "auto",
                       display: "flex",
                       flexDirection: "column",
-                      gap: 1,
-                      mb: 2,
+                      py: 2,
                       pr: 1,
                     }}
                   >
-                    {(chatMessages[selectedUser.id] || []).map((msg, index) => (
+                    {activeChatMessages.length === 0 && (
+                      <Box
+                        sx={{
+                          margin: "auto",
+                          textAlign: "center",
+                          opacity: 0.5,
+                        }}
+                      >
+                        <Typography variant="body2">
+                          No messages yet — say hi 👋
+                        </Typography>
+                      </Box>
+                    )}
+                    {activeChatMessages.map((message, messageIndex) => (
                       <ChatBubble
-                        key={index}
-                        isSelf={msg.from.id === userData.id}
+                        key={messageIndex}
+                        isSelf={message.from.id === userData.id}
                       >
                         <Typography variant={isMobile ? "body2" : "body1"}>
-                          {msg.message}
+                          {message.message}
                         </Typography>
+                        {message.timestamp && (
+                          <Typography
+                            variant="caption"
+                            sx={{
+                              display: "block",
+                              textAlign: "right",
+                              opacity: 0.7,
+                              mt: 0.5,
+                              fontSize: "0.65rem",
+                            }}
+                          >
+                            {new Date(message.timestamp).toLocaleTimeString(
+                              [],
+                              { hour: "2-digit", minute: "2-digit" },
+                            )}
+                          </Typography>
+                        )}
                       </ChatBubble>
                     ))}
+                    <div ref={messagesEndRef} />
                   </Box>
-                  <TextField
-                    fullWidth
-                    variant="outlined"
-                    placeholder="Type a message..."
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && e.target.value.trim()) {
-                        socket.emit("private_message", {
-                          recipientId: selectedUser.id,
-                          message: e.target.value.trim(),
-                        });
-                        e.target.value = "";
-                      }
+                  <Box
+                    sx={{
+                      display: "flex",
+                      gap: 1,
+                      pt: 1.5,
+                      borderTop: "1px solid rgba(255,255,255,0.08)",
                     }}
-                  />
+                  >
+                    <TextField
+                      fullWidth
+                      size="small"
+                      variant="outlined"
+                      placeholder={`Message ${selectedUser.name}...`}
+                      value={messageDraft}
+                      onChange={(event) => setMessageDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+                          handleSendPrivateMessage();
+                        }
+                      }}
+                    />
+                    <IconButton
+                      color="primary"
+                      onClick={handleSendPrivateMessage}
+                      disabled={!messageDraft.trim()}
+                      sx={{
+                        bgcolor: "rgba(139, 92, 246, 0.15)",
+                        border: "1px solid rgba(139, 92, 246, 0.3)",
+                        "&:hover": { bgcolor: "rgba(139, 92, 246, 0.25)" },
+                        "&.Mui-disabled": { bgcolor: "rgba(255,255,255,0.03)" },
+                      }}
+                    >
+                      <SendIcon />
+                    </IconButton>
+                  </Box>
                 </Box>
               ) : (
                 <Box
@@ -833,12 +954,7 @@ const App = () => {
                   }}
                 >
                   <PersonIcon sx={{ fontSize: 60, mb: 2 }} />
-                  <Typography
-                    variant="h6"
-                    fontFamily='"Space Grotesk", sans-serif'
-                  >
-                    Select a user
-                  </Typography>
+                  <Typography variant="h6">Select a user</Typography>
                   <Typography variant="body2">
                     to start a private chat
                   </Typography>
@@ -874,8 +990,7 @@ const App = () => {
         <DialogTitle
           sx={{
             textAlign: "center",
-            fontWeight: "bold",
-            fontFamily: '"Space Grotesk", sans-serif',
+            fontWeight: 700,
             background: "linear-gradient(135deg, #8b5cf6 0%, #06b6d4 100%)",
             WebkitBackgroundClip: "text",
             WebkitTextFillColor: "transparent",
@@ -890,7 +1005,9 @@ const App = () => {
             label="Your Name"
             fullWidth
             value={userData.name}
-            onChange={(e) => setUserData({ ...userData, name: e.target.value })}
+            onChange={(event) =>
+              setUserData({ ...userData, name: event.target.value })
+            }
             sx={{ mb: 2 }}
           />
           <TextField
@@ -898,7 +1015,9 @@ const App = () => {
             label="Student ID"
             fullWidth
             value={userData.id}
-            onChange={(e) => setUserData({ ...userData, id: e.target.value })}
+            onChange={(event) =>
+              setUserData({ ...userData, id: event.target.value })
+            }
           />
         </DialogContent>
         <DialogActions sx={{ p: 2 }}>
@@ -928,9 +1047,7 @@ const App = () => {
           },
         }}
       >
-        <DialogTitle sx={{ fontFamily: '"Space Grotesk", sans-serif' }}>
-          Preview Your Post
-        </DialogTitle>
+        <DialogTitle>Preview Your Post</DialogTitle>
         <DialogContent>
           {previewData && (
             <Box sx={{ mt: 2 }}>
@@ -944,13 +1061,7 @@ const App = () => {
                 >
                   <PersonIcon />
                 </Avatar>
-                <Typography
-                  variant="subtitle1"
-                  sx={{
-                    fontWeight: "bold",
-                    fontFamily: '"Space Grotesk", sans-serif',
-                  }}
-                >
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
                   {previewData.from.name}
                 </Typography>
               </Box>

@@ -1,10 +1,10 @@
 {
   "files": {
-    "main.js": "/static/js/main.ddf7a10f.js",
+    "main.js": "/static/js/main.9a1cb40b.js",
     "index.html": "/index.html",
-    "main.ddf7a10f.js.map": "/static/js/main.ddf7a10f.js.map"
+    "main.9a1cb40b.js.map": "/static/js/main.9a1cb40b.js.map"
   },
   "entrypoints": [
-    "static/js/main.ddf7a10f.js"
+    "static/js/main.9a1cb40b.js"
   ]
 }
